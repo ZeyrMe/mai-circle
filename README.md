@@ -115,7 +115,16 @@ python3.13 -m venv .venv
 
 </details>
 
-## 同系列插件
+## 联动与同系列插件
+
+本插件可单独使用；与同系列插件一起安装时会自动联动：
+
+- **全系列共享底座**：提供 `@set:集合名`、`@tag:标签名` 范围解析以及默认管理员名单继承（其余插件的 `admins` 留空时自动沿用这里的配置）。
+- **搭配 `mai-profile`**：为熟人标签提供 `shy` 保密设定的追问松口加成。
+- **搭配 `mai-day`**：将群聊发言频率调整让位给 `mai-day` 统一合成；并在睡醒消息回顾与延睡判定中过滤已知其他 Bot。
+- **搭配 `mai-insights`**：自动过滤观察群中其他 Bot 的发言，防止无意义消息进入汇总池。
+
+同系列插件：
 
 - [麦设（mai-profile）](https://github.com/ZeyrMe/mai-profile) — 一个更加灵活的麦麦人设扩展
 - [群关系（mai-circle）](https://github.com/ZeyrMe/mai-circle) — 可以自定义的人物标识和好感度系统
