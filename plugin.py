@@ -496,6 +496,174 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             return {"action": "continue"}
         return inject(kwargs, "mai-circle", self.hint(kwargs), self.config.hint_chars)
 
+    @API("panel_snapshot", public=True, version="1")
+    async def api_panel_snapshot(self, **kwargs):
+        entries = self.relation_entries()
+        tag_defs = {row.tag: row for row in self.config.tags}
+        now_ts = time.time()
+        people_out = []
+        known_keys = set()
+
+        def affinity_track(platform: str, user_id: str, scope_kind: str, tags_list: list[str], is_bot: bool):
+            matched_tags = [tag_defs[t] for t in tags_list if t in tag_defs]
+            base = sum(t.base_affinity for t in matched_tags) / len(matched_tags) if matched_tags else 0.5
+            offset = (
+                self.affinity.offset((platform, user_id, scope_kind), self.config.affinity, now_ts)
+                if self.config.affinity.enabled
+                else 0.0
+            )
+            offset = min(1.0 - base, offset)
+            if is_bot:
+                w_info = self.weight(platform, [], scope_kind)
+                bot_tags = [tag_defs[t] for t in tags_list if t in tag_defs]
+                weight_val = (
+                    sum(t.weight_multiplier for t in bot_tags) / len(bot_tags)
+                    if bot_tags
+                    else w_info["weight"]
+                )
+            else:
+                weight_val = self.weight(platform, [user_id], scope_kind)["weight"]
+            return {
+                "base": round(base, 3),
+                "offset": round(offset, 3),
+                "weight": round(weight_val, 3),
+            }
+
+        for (platform, uid), (person, source) in entries.items():
+            known_keys.add((platform, uid))
+            person_tags = list(person.tags) or ([person.relation_tag] if person.relation_tag else [])
+            people_out.append(
+                {
+                    "platform": platform,
+                    "user_id": uid,
+                    "name": person.name or uid,
+                    "tags": person_tags,
+                    "custom_note": person.custom_note,
+                    "is_bot": bool(person.is_bot),
+                    "owner_name": person.owner_name,
+                    "bot_role": person.bot_role,
+                    "persona_master": bool(person.persona_master),
+                    "is_admin": self.is_admin(platform, uid),
+                    "source": source,
+                    "group_affinity": affinity_track(
+                        platform, uid, "group", person_tags, bool(person.is_bot)
+                    ),
+                    "private_affinity": affinity_track(
+                        platform, uid, "private", person_tags, bool(person.is_bot)
+                    ),
+                }
+            )
+
+        extra_keys = []
+        for platform, uid, _kind in self.affinity.rows:
+            if (platform, uid) not in known_keys and (platform, uid) not in extra_keys:
+                extra_keys.append((platform, uid))
+        extra_keys.sort(
+            key=lambda k: max(
+                abs(self.affinity.offset((k[0], k[1], "group"), self.config.affinity, now_ts)),
+                abs(self.affinity.offset((k[0], k[1], "private"), self.config.affinity, now_ts)),
+            ),
+            reverse=True,
+        )
+        for platform, uid in extra_keys[:30]:
+            people_out.append(
+                {
+                    "platform": platform,
+                    "user_id": uid,
+                    "name": uid,
+                    "tags": [],
+                    "custom_note": "",
+                    "is_bot": False,
+                    "owner_name": "",
+                    "bot_role": "",
+                    "persona_master": False,
+                    "is_admin": self.is_admin(platform, uid),
+                    "source": "affinity_only",
+                    "group_affinity": affinity_track(platform, uid, "group", [], False),
+                    "private_affinity": affinity_track(platform, uid, "private", [], False),
+                }
+            )
+
+        return result(
+            {
+                "enabled": bool(self.config.enabled),
+                "affinity_enabled": bool(self.config.affinity.enabled),
+                "people": people_out,
+                "tags": [
+                    {
+                        "tag": t.tag,
+                        "base_affinity": t.base_affinity,
+                        "weight_multiplier": t.weight_multiplier,
+                        "privacy_relax": t.privacy_relax,
+                    }
+                    for t in self.config.tags
+                ],
+                "group_sets": [{"name": s.name, "members": list(s.members)} for s in self.config.group_sets],
+                "frequency_owned": [
+                    {
+                        "stream_id": stream,
+                        "original": float(val[0]),
+                        "current": float(val[1]),
+                        "group_id": (
+                            self.frequency_routes[stream].group_id if stream in self.frequency_routes else ""
+                        ),
+                    }
+                    for stream, val in self.frequency.owned.items()
+                ],
+            }
+        )
+
+    @API("panel_action", public=True, version="1")
+    async def api_panel_action(self, action: str, payload: dict | None = None, **kwargs):
+        if not self.store:
+            return result(error="群关系存储尚未就绪")
+        data = dict(payload or {})
+        try:
+            if action == "upsert_person":
+                platform = str(data.get("platform") or "qq").strip() or "qq"
+                user_id = str(data.get("user_id") or "").strip()
+                if not user_id:
+                    raise ValueError("用户账号 user_id 不能为空")
+                raw_tags = data.get("tags") or []
+                tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+                person = Person(
+                    platform=platform,
+                    user_id=user_id,
+                    name=str(data.get("name") or user_id).strip(),
+                    tags=tags,
+                    relation_tag=tags[0] if tags else "",
+                    custom_note=str(data.get("custom_note") or "").strip(),
+                    is_bot=bool(data.get("is_bot", False)),
+                    owner_name=str(data.get("owner_name") or "").strip(),
+                    bot_role=str(data.get("bot_role") or "").strip(),
+                    persona_master=bool(data.get("persona_master", False)),
+                )
+                await self.change_relation(platform, user_id, person)
+                return result({"saved": True, "user_id": user_id})
+            if action == "delete_person":
+                platform = str(data.get("platform") or "qq").strip() or "qq"
+                user_id = str(data.get("user_id") or "").strip()
+                if not user_id:
+                    raise ValueError("用户账号 user_id 不能为空")
+                await self.change_relation(platform, user_id, None)
+                return result({"deleted": True, "user_id": user_id})
+            if action == "reset_affinity":
+                if data.get("all"):
+                    self.affinity = Affinity()
+                else:
+                    platform = str(data.get("platform") or "qq").strip() or "qq"
+                    user_id = str(data.get("user_id") or "").strip()
+                    if not user_id:
+                        raise ValueError("需要指定 user_id 或 all=true")
+                    for scope_kind in ("group", "private"):
+                        self.affinity.rows.pop((platform, user_id, scope_kind), None)
+                self.persist_affinity()
+                await self.store.commit()
+                return result({"reset": True})
+            return result(error=f"未知操作: {action}")
+        except (TypeError, ValueError) as exc:
+            return result(error=str(exc))
+
 
 def create_plugin():
     return Plugin()
