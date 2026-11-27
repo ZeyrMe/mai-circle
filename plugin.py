@@ -11,7 +11,8 @@ from maibot_sdk.types import HookOrder, ToolParameterInfo
 from .affinity import Affinity
 from .config_models import Config, Person
 from .ecosystem import ChatIdentity, EcosystemMixin, anchor
-from .runtime import RecentMessages, StateFile, identity, inject, optional_api, render, result, service_send
+from .frequency_lease import FrequencyLease, peer_state
+from .runtime import RecentMessages, StateFile, identity, inject, render, result, service_send
 
 
 class Plugin(EcosystemMixin, MaiBotPlugin):
@@ -33,9 +34,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         self.affinity = Affinity()
         self.frequency_routes = {}
         self.stream_users = {}
-        self.frequency_owned = {}
+        self.frequency = FrequencyLease()
         self.task = None
-        self.day_seen = False
         self.last_bot = {}
 
     async def on_load(self):
@@ -59,7 +59,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         self.recent = RecentMessages()
 
     async def on_config_update(self, scope, config_data, version):
-        pass
+        if not self.config.enabled or not self.config.affinity.fallback_frequency_enabled:
+            await self.restore_frequency()
 
     def relation_entries(self):
         if not self.config.enabled:
@@ -211,39 +212,42 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         )
 
     async def frequency_tick(self):
-        async with asyncio.timeout(0.4):
-            self.day_seen = bool(await self.ctx.api.get("zeyr.mai-day.get_state", version="1"))
         self.persist_affinity()
         if self.store:
             await self.store.flush()
         if not self.config.enabled or not self.config.affinity.fallback_frequency_enabled:
             await self.restore_frequency()
             return
+        for stream in self.frequency.owned.keys() - self.frequency_routes.keys():
+            await self.restore_frequency(stream)
         for stream, chat in list(self.frequency_routes.items()):
+            revision = self.frequency.revision
             if not await self.target_in_scope(chat.platform, chat.group_id, chat.user_id, stream):
                 await self.restore_frequency(stream)
                 continue
-            owner = (
-                await optional_api(self.ctx, "zeyr.mai-day.get_state", stream_id=stream)
-                if self.day_seen
-                else None
+            day = await peer_state(self.ctx, "zeyr.mai-day.get_state", stream_id=stream)
+            if day is None or (day and day.get("frequency_owner", day.get("phase") != "disabled")):
+                await self.restore_frequency(stream)
+                continue
+            insights = (
+                await peer_state(
+                    self.ctx,
+                    "zeyr.mai-insights.observation_frequency_owner",
+                    stream_id=stream,
+                    platform=chat.platform,
+                    group_id=chat.group_id,
+                )
+                if chat.group_id
+                else {}
             )
-            if self.day_seen and (
-                owner is None or owner.get("frequency_owner", owner.get("phase") != "disabled")
-            ):
+            if insights is None or insights.get("frequency_owner"):
                 await self.restore_frequency(stream)
                 continue
             cutoff = time.time() - self.config.affinity.window_minutes * 60
             ids = [uid for uid, stamp in self.stream_users.get(stream, {}).items() if stamp >= cutoff]
             desired = self.weight(chat.platform, ids, chat.kind)["weight"]
-            response = await self.ctx.frequency.get_adjust(stream)
-            if not isinstance(response, dict) or not response.get("success"):
-                continue
-            previous = self.frequency_owned.get(stream)
-            original = previous[0] if previous else float(response["value"])
-            sent = await self.ctx.frequency.set_adjust(stream, desired)
-            if isinstance(sent, dict) and sent.get("success"):
-                self.frequency_owned[stream] = (original, desired)
+            if self.config.enabled and self.config.affinity.fallback_frequency_enabled:
+                await self.frequency.apply(self.ctx, stream, desired, revision=revision)
 
     async def frequency_loop(self):
         await asyncio.sleep(3)
@@ -267,14 +271,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 self.store.mark_dirty()
 
     async def restore_frequency(self, only=None):
-        for stream, (original, written) in list(self.frequency_owned.items()):
-            if only and stream != only:
-                continue
-            with contextlib.suppress(Exception):
-                current = await self.ctx.frequency.get_adjust(stream)
-                if current.get("success") and math.isclose(float(current["value"]), written):
-                    await self.ctx.frequency.set_adjust(stream, original)
-            self.frequency_owned.pop(stream, None)
+        return await self.frequency.release(self.ctx, only)
+
+    @API("yield_frequency", public=True, version="1")
+    async def api_yield_frequency(self, stream_id: str):
+        if not stream_id:
+            return result(error="需要会话标识")
+        return result({"released": await self.restore_frequency(stream_id)})
 
     async def get_config_widget_state(self):
         lines = [
