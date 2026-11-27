@@ -17,6 +17,7 @@ from .runtime import RecentMessages, StateFile, identity, inject, optional_api, 
 class Plugin(EcosystemMixin, MaiBotPlugin):
     config_model = Config
     config_widgets = EcosystemMixin.config_widgets + [
+        ConfigWidget(id="effective_relations", kind="status", label="当前生效关系"),
         ConfigWidget(
             id="reset_affinity",
             kind="action",
@@ -35,6 +36,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         self.frequency_owned = {}
         self.task = None
         self.day_seen = False
+        self.last_bot = {}
 
     async def on_load(self):
         self.store = StateFile(
@@ -52,22 +54,36 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 await self.task
         await self.restore_frequency()
         self.persist_affinity()
+        if self.store:
+            await self.store.flush()
         self.recent = RecentMessages()
 
     async def on_config_update(self, scope, config_data, version):
         pass
 
-    def people(self):
-        configured = {(person.platform, person.user_id): person for person in self.config.people}
+    def relation_entries(self):
+        if not self.config.enabled:
+            return {}
+        configured = {(person.platform, person.user_id): (person, "config") for person in self.config.people}
         for raw in self.store.data["people"] if self.store else []:
             person = Person.model_validate(raw)
-            configured[(person.platform, person.user_id)] = person
-        deleted = set((self.store.data.get("deleted") or []) if self.store else [])
-        return (
-            [person for (platform, uid), person in configured.items() if f"{platform}:{uid}" not in deleted]
-            if self.config.enabled
-            else []
-        )
+            configured.setdefault((person.platform, person.user_id), (person, "runtime"))
+        return configured
+
+    def people(self):
+        return [person for person, _ in self.relation_entries().values()]
+
+    async def change_relation(self, platform, user_id, person=None):
+        entry = self.relation_entries().get((platform, user_id))
+        if entry and entry[1] == "config":
+            raise ValueError("这条关系由配置管理，请在 WebUI 中修改")
+        rows = self.store.data["people"]
+        rows[:] = [row for row in rows if (row["platform"], row["user_id"]) != (platform, user_id)]
+        if person is not None:
+            rows.append(person.model_dump(mode="json"))
+        # Old tombstones never mask a configured row under the current ownership rules.
+        self.store.data.pop("deleted", None)
+        await self.store.commit()
 
     def is_admin(self, platform, user_id):
         return self.config.enabled and any(
@@ -94,7 +110,9 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if person.is_bot and definitions:
                 lines.append(render(self.config.bot_template, **values).strip())
             if (
-                self.config.affinity.show_dynamic_hint
+                self.config.affinity.enabled
+                and self.config.affinity.show_dynamic_hint
+                and not person.is_bot
                 and self.affinity.offset((platform, person.user_id, scope_kind), self.config.affinity) > 0
             ):
                 lines.append(self.config.affinity.active_hint)
@@ -103,23 +121,29 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         return "；".join(lines)
 
     def resolve_scope_ref(self, ref):
-        data = {"groups": [], "privates": [], "users": []}
+        data = {"groups": [], "privates": [], "users": [], "resolved": False}
         if not self.config.enabled:
             return data
         if ref.startswith("@set:"):
-            members = next((row.members for row in self.config.group_sets if row.name == ref[5:]), [])
+            collection = next((row for row in self.config.group_sets if row.name == ref[5:]), None)
+            if collection is None:
+                return data
+            members = collection.members
         elif ref.startswith("@tag:"):
             members = [
                 f"{person.platform}:user:{person.user_id}"
                 for person in self.people()
                 if ref[5:] in person.tags or ref[5:] == person.relation_tag
             ]
+            if not members and not any(tag.tag == ref[5:] for tag in self.config.tags):
+                return data
         else:
             return data
         for member in members:
             platform, kind, value = anchor(member)
             key = {"group": "groups", "private": "privates", "user": "users"}[kind]
             data[key].append(f"{platform}:{kind}:{value}")
+        data["resolved"] = True
         return data
 
     @API("resolve_scope_ref", public=True, version="1")
@@ -144,12 +168,12 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         )
 
     def weight(self, platform, user_ids, scope_kind="group"):
-        now = time.time()
+        people = {row.user_id: row for row in self.people() if row.platform == platform}
         values = []
         for uid in dict.fromkeys(user_ids):
-            person = next(
-                (row for row in self.people() if row.platform == platform and row.user_id == uid), None
-            )
+            person = people.get(uid)
+            if person and person.is_bot:
+                continue
             tags = [
                 tag
                 for tag in self.config.tags
@@ -162,26 +186,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             )
             relax = sum(tag.privacy_relax for tag in tags) / len(tags) if tags else 0
             base = sum(tag.base_affinity for tag in tags) / len(tags) if tags else 0.5
-            if person and person.is_bot:
-                base_weight = min(
-                    base_weight,
-                    next(
-                        (tag.weight_multiplier for tag in self.config.tags if tag.tag == "同行Bot"),
-                        base_weight,
-                    ),
-                )
             key = (platform, uid, scope_kind)
             offset = self.affinity.offset(key, self.config.affinity) if self.config.affinity.enabled else 0
             offset = min(1 - base, offset)
-            row = self.affinity.rows.get(key)
-            decay = math.exp2(-(now - row["at"]) / (self.config.affinity.window_minutes * 60)) if row else 0
-            values.append((base_weight + offset * self.config.affinity.dynamic_weight_scale, relax, decay))
-        total = sum(row[2] for row in values)
-        if total:
-            weight = sum(row[0] * row[2] for row in values) / total
-            relax = sum(row[1] * row[2] for row in values) / total
-        elif values:
-            weight, relax = values[-1][:2]
+            values.append((base_weight + offset * self.config.affinity.dynamic_weight_scale, relax))
+        if values:
+            weight = sum(row[0] for row in values) / len(values)
+            relax = sum(row[1] for row in values) / len(values)
         else:
             weight, relax = 1, 0
         return {
@@ -203,6 +214,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         async with asyncio.timeout(0.4):
             self.day_seen = bool(await self.ctx.api.get("zeyr.mai-day.get_state", version="1"))
         self.persist_affinity()
+        if self.store:
+            await self.store.flush()
         if not self.config.enabled or not self.config.affinity.fallback_frequency_enabled:
             await self.restore_frequency()
             return
@@ -245,11 +258,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     def persist_affinity(self):
         if self.store:
-            self.store.data["affinity"] = [
+            rows = [
                 {"platform": key[0], "user_id": key[1], "scope_kind": key[2], "state": row}
                 for key, row in self.affinity.rows.items()
             ]
-            self.store.save()
+            if rows != self.store.data.get("affinity", []):
+                self.store.data["affinity"] = rows
+                self.store.mark_dirty()
 
     async def restore_frequency(self, only=None):
         for stream, (original, written) in list(self.frequency_owned.items()):
@@ -262,11 +277,22 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             self.frequency_owned.pop(stream, None)
 
     async def get_config_widget_state(self):
-        return {**await super().get_config_widget_state(), "reset_affinity": ConfigWidgetState()}
+        lines = [
+            f"{person.platform} · {person.name or person.user_id}（{'配置' if source == 'config' else '命令'}）"
+            for person, source in self.relation_entries().values()
+        ]
+        return {
+            **await super().get_config_widget_state(),
+            "reset_affinity": ConfigWidgetState(),
+            "effective_relations": ConfigWidgetState(text="\n".join(lines)[:2000] or "暂无生效关系"),
+        }
 
     async def on_config_widget_action(self, action_id):
         if action_id == "reset_affinity":
             self.affinity = Affinity()
+            self.persist_affinity()
+            if self.store:
+                await self.store.flush()
             return
         await super().on_config_widget_action(action_id)
 
@@ -323,13 +349,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             )
             if not person.user_id:
                 raise ValueError("缺少 user_id")
-            rows = self.store.data["people"]
-            rows[:] = [p for p in rows if (p["platform"], p["user_id"]) != (person.platform, person.user_id)]
-            rows.append(person.model_dump(mode="json"))
-            self.store.data["deleted"] = [
-                key for key in self.store.data.get("deleted", []) if key != f"{platform}:{person.user_id}"
-            ]
-            self.store.save()
+            await self.change_relation(platform, person.user_id, person)
         except (ValueError, KeyError) as exc:
             return False, str(exc), 1
         await service_send(
@@ -363,11 +383,10 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         user = str((matched_groups or {}).get("user") or "")
         if not user:
             return False, "需要人物标识", 1
-        self.store.data.setdefault("deleted", []).append(f"{platform}:{user}")
-        self.store.data["people"] = [
-            row for row in self.store.data["people"] if (row["platform"], row["user_id"]) != (platform, user)
-        ]
-        self.store.save()
+        try:
+            await self.change_relation(platform, user)
+        except ValueError as exc:
+            return False, str(exc), 1
         await service_send(self.ctx, "关系已删除", stream_id)
         return True, "关系已删除", 2
 
@@ -388,15 +407,10 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             bot_role=groups["role"],
             tags=["同行Bot"],
         )
-        self.store.data["people"] = [
-            row
-            for row in self.store.data["people"]
-            if (row["platform"], row["user_id"]) != (platform, person.user_id)
-        ] + [person.model_dump(mode="json")]
-        self.store.data["deleted"] = [
-            key for key in self.store.data.get("deleted", []) if key != f"{platform}:{person.user_id}"
-        ]
-        self.store.save()
+        try:
+            await self.change_relation(platform, person.user_id, person)
+        except ValueError as exc:
+            return False, str(exc), 1
         await service_send(self.ctx, "同行归属已记录", stream_id)
         return True, "同行归属已记录", 2
 
@@ -406,6 +420,11 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             self.recent.add(message or {})
             chat = ChatIdentity.from_message(message)
             text = str((message or {}).get("processed_plain_text") or "").strip()
+            if (message or {}).get("is_bot") or any(
+                (p.platform, p.user_id, p.is_bot) == (chat.platform, chat.user_id, True)
+                for p in self.people()
+            ):
+                return {"action": "continue"}
             if chat.stream_id and chat.user_id:
                 self.frequency_routes[chat.stream_id] = chat
                 users = self.stream_users.setdefault(chat.stream_id, {})
@@ -420,38 +439,47 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 self.frequency_routes = dict(
                     list(self.frequency_routes.items())[-self.config.scope.max_tracked_streams :]
                 )
-                # Incoming questions/addressed messages/private turns count; pure group chatter does not.
+                # Private turns, mentions and follow-ups to our recent messages count.
                 quality = len(text) >= self.config.affinity.min_text_chars and (
                     chat.kind == "private"
-                    or "?" in text
-                    or "？" in text
+                    or time.monotonic() - self.last_bot.get(chat.stream_id, -math.inf)
+                    <= self.config.affinity.window_minutes * 60
                     or bool((message or {}).get("is_mentioned") or (message or {}).get("is_at"))
                 )
-                self.affinity.observe(
-                    (chat.platform, chat.user_id, chat.kind),
-                    str((message or {}).get("message_id") or ""),
-                    quality,
-                    self.config.affinity,
-                )
+                if self.config.affinity.enabled and quality:
+                    self.affinity.observe(
+                        (chat.platform, chat.user_id, chat.kind),
+                        str((message or {}).get("message_id") or ""),
+                        quality,
+                        self.config.affinity,
+                    )
+        return {"action": "continue"}
+
+    @HookHandler("send_service.after_send")
+    async def after_send(self, message=None, sent=False, **kwargs):
+        if sent and message and (stream := identity(message)[3]):
+            self.last_bot[stream] = time.monotonic()
+            self.last_bot = dict(list(self.last_bot.items())[-self.config.scope.max_tracked_streams :])
         return {"action": "continue"}
 
     def hint(self, kwargs: dict[str, Any]):
         messages = self.recent.matched(kwargs)
         by_platform = {}
         for message in messages:
-            platform, uid, _, _ = identity(message)
-            by_platform.setdefault(platform, set()).add(uid)
+            platform, uid, group, _ = identity(message)
+            key = (platform, "group" if group else "private")
+            by_platform.setdefault(key, set()).add(uid)
             for component in (
                 message.get("raw_message", []) if isinstance(message.get("raw_message"), list) else []
             ):
                 if component.get("type") in ("at", "mention"):
                     data = component.get("data") or {}
-                    by_platform[platform].add(
+                    by_platform[key].add(
                         str(data.get("target_user_id") or data.get("user_id", ""))
                         if isinstance(data, dict)
                         else str(data)
                     )
-        return "；".join(self.context(platform, ids) for platform, ids in by_platform.items())
+        return "；".join(self.context(platform, ids, kind) for (platform, kind), ids in by_platform.items())
 
     @HookHandler("maisaka.planner.before_request", order=HookOrder.EARLY)
     async def planner(self, **kwargs):

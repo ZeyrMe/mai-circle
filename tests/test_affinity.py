@@ -22,7 +22,7 @@ def test_logarithmic_quality_saturation_decay_and_scope_separation():
     assert state.rows[key] == before
 
 
-async def test_multitag_weight_relax_and_bot_deweight_are_configured():
+async def test_multitag_weight_and_relax_exclude_other_bots():
     plugin = module.Plugin()
     plugin.set_plugin_config(
         {
@@ -36,6 +36,7 @@ async def test_multitag_weight_relax_and_bot_deweight_are_configured():
     weight = (await plugin.api_weight("qq", ["friend"]))["data"]
     assert abs(weight["weight"] - 1.17) < 1e-8
     assert weight["relax_bonus"] > 0
-    assert (await plugin.api_weight("qq", ["bot"]))["data"]["weight"] == 0.5
+    assert (await plugin.api_weight("qq", ["bot"]))["data"]["weight"] == 1
+    assert (await plugin.api_weight("qq", ["bot", "friend"]))["data"] == weight
     assert "老朋友" in plugin.context("qq", ["friend"])
     assert "损友" in plugin.context("qq", ["friend"])

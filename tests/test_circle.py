@@ -36,6 +36,18 @@ async def test_disabled_does_not_claim_admin_or_inject():
     assert plugin.context("qq", ["admin"]) == ""
 
 
+def test_disabling_affinity_suppresses_hints_from_old_state():
+    import time
+
+    plugin = make(people=[{"user_id": "friend", "name": "朋友"}])
+    plugin.config.affinity.show_dynamic_hint = True
+    plugin.affinity.rows[("qq", "friend", "group")] = {"offset": 0.8, "at": time.time()}
+    plugin.config.affinity.enabled = True
+    assert plugin.config.affinity.active_hint in plugin.context("qq", ["friend"])
+    plugin.config.affinity.enabled = False
+    assert plugin.config.affinity.active_hint not in plugin.context("qq", ["friend"])
+
+
 def test_relations_persist_separately_from_config(tmp_path):
     store = module.StateFile(tmp_path / "relations.json", {"schema_version": 1, "people": []})
     plugin = make()
@@ -45,6 +57,24 @@ def test_relations_persist_separately_from_config(tmp_path):
     reloaded = make()
     reloaded.store = module.StateFile(store.path, {"schema_version": 1, "people": []})
     assert "同学" in reloaded.context("qq", ["a"])
+
+
+async def test_runtime_relation_cannot_shadow_config_and_widget_shows_source(tmp_path):
+    plugin = make(people=[{"user_id": "friend", "name": "配置好友"}])
+    plugin.store = module.StateFile(tmp_path / "relations.json", {"schema_version": 1, "people": []})
+    state = await plugin.get_config_widget_state()
+    assert "配置" in state["effective_relations"].text
+    try:
+        await plugin.change_relation("qq", "friend")
+    except ValueError as exc:
+        assert "配置管理" in str(exc)
+    else:
+        raise AssertionError("配置所有者必须保留配置修改权")
+    plugin.store.data["people"].append({"platform": "qq", "user_id": "runtime", "name": "命令好友"})
+    plugin.store.data["deleted"] = ["qq:runtime"]
+    await plugin.change_relation("qq", "runtime")
+    assert plugin.store.data["people"] == []
+    assert "deleted" not in plugin.store.data
 
 
 async def test_relation_confirmation_authorizes_only_exact_service_output(tmp_path):
@@ -81,6 +111,7 @@ async def test_public_sets_tags_and_local_scope_never_call_optional_apis():
         "groups": ["qq:group:room"],
         "privates": ["telegram:private:friend"],
         "users": [],
+        "resolved": True,
     }
     assert plugin.resolve_scope_ref("@tag:朋友")["users"] == ["qq:user:person"]
     assert await plugin.in_scope(
@@ -92,6 +123,11 @@ async def test_public_sets_tags_and_local_scope_never_call_optional_apis():
             },
         }
     )
-    assert (await plugin.api_scope_ref("@set:不存在"))["data"] == {"groups": [], "privates": [], "users": []}
+    assert (await plugin.api_scope_ref("@set:不存在"))["data"] == {
+        "groups": [],
+        "privates": [],
+        "users": [],
+        "resolved": False,
+    }
     plugin.config.enabled = False
     assert not plugin.resolve_scope_ref("@set:常去")["groups"]
