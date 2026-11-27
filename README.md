@@ -9,6 +9,13 @@
 ![Standalone](https://img.shields.io/badge/独立运行-支持-blue)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
+| 项目 | 说明 |
+|---|---|
+| 当前版本 | `0.2.0` |
+| 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
+| 额外依赖 | 无额外第三方依赖 |
+| 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-circle/issues) |
+
 ## 功能介绍
 
 - **自定义人物标签**：在标签字典中自由设置称呼模板、基础亲疏度、说话意愿倍率与私密话题松口加成，一人可同时挂多个标签。
@@ -24,9 +31,20 @@
 
 ## 如何使用
 
-1. 将 `mai-circle/` 放入宿主 `plugins/` 目录并重启，打开 **群关系** 配置页。
-2. 在 **人物名单** 中添加熟人或群内其他 Bot 的账号、称呼和标签；若对方是机器人，勾选 **是其他 Bot** 并填写归属和定位。
+1. **安装插件**（无额外第三方依赖，二选一即可）：
+   - 从 MaiBot WebUI 插件市场搜索 **群关系** 一键安装，或直接克隆到宿主 `plugins/` 目录并重启：
+     ```bash
+     cd /path/to/MaiBot/plugins
+     git clone https://github.com/ZeyrMe/mai-circle.git
+     ```
+2. 在 WebUI 打开 **群关系** 配置页，在 **人物名单** 中添加熟人或群内其他 Bot 的账号、称呼和标签；若对方是机器人，勾选 **是其他 Bot** 并填写归属和定位。
 3. 在 **公共集合** 中建立常用群集合（如 `观察群`），其余插件即可直接填写 `@set:观察群`。
+
+## 使用前注意
+
+- **管理员名单权限边界**：`admins` 仅在代码层校验 `/关系` 等管理命令权限，永远不会写入对话提示词；如果 `admins` 留空，聊天中的任何人都无法触发 `/关系` 管理命令。
+- **与记忆系统的分工**：本插件只负责人工标定称呼、其他 Bot 过滤和好感度倍率，不会替代或修改 MaiBot 原生记忆学习。
+- **与 `mai-day` 共存**：同时安装 `mai-day` 时，群聊频率调节会自动让位给 `mai-day` 统一计算，不会重复覆盖。
 
 <details>
 <summary>config.toml 配置示例</summary>
@@ -96,3 +114,12 @@ python3.13 -m venv .venv
 ```
 
 </details>
+
+## 同系列插件
+
+- [麦设（mai-profile）](https://github.com/ZeyrMe/mai-profile) — 一个更加灵活的麦麦人设扩展
+- [群关系（mai-circle）](https://github.com/ZeyrMe/mai-circle) — 可以自定义的人物标识和好感度系统
+- [今天是什么日子（mai-calendar）](https://github.com/ZeyrMe/mai-calendar) — 为麦麦提供日历、节假日与待办事项支持
+- [更好的搜索（better-search）](https://github.com/ZeyrMe/better-search) — 更自然的搜索，以及更丰富的搜索配置与网页抓取
+- [麦麦见闻（mai-insights）](https://github.com/ZeyrMe/mai-insights) — 订阅资讯与群聊话题，支持主动分享与聊天总结
+- [麦的一天（mai-day）](https://github.com/ZeyrMe/mai-day) — 为麦麦提供日常作息、日程安排与夜间安静控制

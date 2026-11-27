@@ -2,15 +2,18 @@
   "manifest_version": 2,
   "id": "zeyr.mai-circle",
   "version": "0.2.0",
-  "name": "群关系",
+  "name": "群关系 · 人物标识与好感度",
   "description": "可以自定义的人物标识和好感度系统",
   "author": {
     "name": "zeyr",
-    "url": "https://github.com/zeyr"
+    "url": "https://github.com/ZeyrMe"
   },
   "license": "MIT",
   "urls": {
-    "repository": "https://github.com/zeyr/mai-circle"
+    "repository": "https://github.com/ZeyrMe/mai-circle",
+    "homepage": "https://github.com/ZeyrMe/mai-circle",
+    "documentation": "https://github.com/ZeyrMe/mai-circle/blob/main/README.md",
+    "issues": "https://github.com/ZeyrMe/mai-circle/issues"
   },
   "host_application": {
     "min_version": "1.4.8",
@@ -29,7 +32,10 @@
     "frequency.set_adjust"
   ],
   "i18n": {
-    "default_locale": "zh-CN"
+    "default_locale": "zh-CN",
+    "supported_locales": [
+      "zh-CN"
+    ]
   },
   "changelog": "CHANGELOG.md",
   "plugin_type": "chat"
