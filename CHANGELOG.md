@@ -2,7 +2,7 @@
 
 本日志遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
-## [Unreleased]
+## [0.3.0] - 2026-11-27
 
 ### 新增
 - **频率接管协调与实时面板**：与 `mai-day` / `mai-insights` 切换发言倍率管理时主动释放并恢复宿主原值，写入后读回确认生效；WebUI 控制台新增「当前生效关系」面板。

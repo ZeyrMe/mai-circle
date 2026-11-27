@@ -2,7 +2,7 @@
 
 自定义 QQ 群聊与私聊中的人物标识、熟人备注与动态好感度系统：支持一人多标签、其他 Bot 识别降权防互刷，以及多插件共用的群组集合与白名单管理。群聊/私聊分开统计好感与回复意愿，支持聊天指令与 WebUI 配置。
 
-![Version](https://img.shields.io/badge/version-0.2.0-brightgreen)
+![Version](https://img.shields.io/badge/version-0.3.0-brightgreen)
 ![MaiBot](https://img.shields.io/badge/MaiBot-1.4.8%2B-2f81f7)
 ![SDK](https://img.shields.io/badge/SDK-2.23.0-0e8a16)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)
@@ -11,7 +11,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | `0.2.0` |
+| 当前版本 | `0.3.0` |
 | 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
 | 额外依赖 | 无额外第三方依赖 |
 | 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-circle/issues) |
