@@ -38,3 +38,11 @@ async def test_panel_snapshot_and_person_actions(plugin_class, tmp_path):
 
     reset_res = await plugin.api_panel_action("reset_affinity", {"all": True})
     assert reset_res["success"] is True
+
+    scoped = await plugin.api_panel_action(
+        "set_group_scope", {"platform": "qq", "group_id": "555666", "rule": "exclude"}
+    )
+    assert scoped["success"] is True
+    assert await plugin.target_in_scope("qq", group_id="555666") is False
+    snap2 = await plugin.api_panel_snapshot()
+    assert snap2["data"]["scope_overrides"]["qq:group:555666"] == "exclude"

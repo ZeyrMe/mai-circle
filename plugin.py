@@ -589,6 +589,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 "enabled": bool(self.config.enabled),
                 "affinity_enabled": bool(self.config.affinity.enabled),
                 "scope_summary": self.config.scope.model_dump(),
+                "scope_overrides": self.effective_scope_overrides(),
                 "people": people_out,
                 "tags": [
                     {
@@ -661,6 +662,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 self.persist_affinity()
                 await self.store.commit()
                 return result({"reset": True})
+            if action == "set_group_scope":
+                platform = str(data.get("platform") or "qq").strip() or "qq"
+                group_id = str(data.get("group_id") or "").strip()
+                rule = str(data.get("rule") or "inherit").strip()
+                overrides = self.set_group_scope_override(platform, group_id, rule)
+                await self.store.commit()
+                return result({"scope_overrides": overrides})
             return result(error=f"未知操作: {action}")
         except (TypeError, ValueError) as exc:
             return result(error=str(exc))
