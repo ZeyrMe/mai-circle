@@ -588,6 +588,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             {
                 "enabled": bool(self.config.enabled),
                 "affinity_enabled": bool(self.config.affinity.enabled),
+                "scope_summary": self.config.scope.model_dump(),
                 "people": people_out,
                 "tags": [
                     {
