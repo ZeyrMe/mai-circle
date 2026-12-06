@@ -2,6 +2,11 @@
 
 本日志遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
+## [未发布]
+
+### 修复
+- 兼容 SDK 将 `frequency.get_adjust` 解包为数值的真实返回；频率归零、读回和恢复同时支持旧版信封，拒绝无效倍率，协调失败限频告警，避免静默失效。
+
 ## [0.3.0] - 2026-11-27
 
 ### 新增
