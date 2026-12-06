@@ -131,3 +131,17 @@ async def test_public_sets_tags_and_local_scope_never_call_optional_apis():
     }
     plugin.config.enabled = False
     assert not plugin.resolve_scope_ref("@set:常去")["groups"]
+
+
+def test_tagged_bot_context_does_not_repeat_fallback_template():
+    plugin = make(
+        people=[{"user_id": "bot", "name": "同行", "is_bot": True, "tags": ["同行Bot"]}],
+        tags=[{"tag": "同行Bot", "prompt_template": "{name}是同行Bot"}],
+    )
+    assert plugin.context("qq", ["bot"]) == "同行是同行Bot"
+    plugin.config.people[0].tags = []
+    assert not plugin.context("qq", ["bot"]).endswith("；")
+
+
+async def test_service_reply_skips_relationship_context():
+    assert await make().replyer(request_type="plugin.replyer") == {"action": "continue"}

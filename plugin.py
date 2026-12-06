@@ -107,9 +107,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                     render(tag.prompt_template, **values, tag=tag.tag).strip() for tag in definitions
                 )
             else:
-                lines.append(render(template, **values).strip())
-            if person.is_bot and definitions:
-                lines.append(render(self.config.bot_template, **values).strip())
+                lines.append(render(template, **values).strip().rstrip("；").rstrip())
             if (
                 self.config.affinity.enabled
                 and self.config.affinity.show_dynamic_hint
@@ -492,6 +490,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     @HookHandler("maisaka.replyer.before_request", order=HookOrder.EARLY)
     async def replyer(self, **kwargs):
+        if kwargs.get("request_type") == "plugin.replyer":
+            return {"action": "continue"}
         if not await self.in_scope(**kwargs):
             return {"action": "continue"}
         return inject(kwargs, "mai-circle", self.hint(kwargs), self.config.hint_chars)
