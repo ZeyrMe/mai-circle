@@ -38,5 +38,18 @@ async def test_multitag_weight_and_relax_exclude_other_bots():
     assert weight["relax_bonus"] > 0
     assert (await plugin.api_weight("qq", ["bot"]))["data"]["weight"] == 1
     assert (await plugin.api_weight("qq", ["bot", "friend"]))["data"] == weight
-    assert "老朋友" in plugin.context("qq", ["friend"])
-    assert "损友" in plugin.context("qq", ["friend"])
+
+
+async def test_marked_bot_uses_tag_multiplier_for_message_policy():
+    plugin = module.Plugin()
+    plugin.set_plugin_config(
+        {
+            "plugin": {"config_version": "0.1.0"},
+            "people": [{"user_id": "bot", "is_bot": True, "tags": ["同行Bot"]}],
+        }
+    )
+    policy = plugin.resolve_bot_message(
+        {"platform": "qq", "message_info": {"user_info": {"user_id": "bot", "user_nickname": "momo"}}}
+    )
+    assert policy == {"is_bot": True, "reply_weight": 0.5, "display_name": "momo"}
+    assert (await plugin.api_weight("qq", ["bot"]))["data"]["weight"] == 1

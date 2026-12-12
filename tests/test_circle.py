@@ -98,7 +98,12 @@ async def test_relation_confirmation_authorizes_only_exact_service_output(tmp_pa
         "zeyr.mai-day.authorize_service_send",
         "zeyr.mai-day.revoke_service_send",
     ]
-    assert api.call.await_args_list[0].kwargs == {"version": "1", "stream_id": "s", "text": "关系已记录"}
+    assert api.call.await_args_list[0].kwargs == {
+        "version": "1",
+        "stream_id": "s",
+        "text": "关系已记录",
+        "kind": "text",
+    }
 
 
 async def test_public_sets_tags_and_local_scope_never_call_optional_apis():

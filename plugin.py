@@ -37,6 +37,7 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         self.frequency = FrequencyLease()
         self.task = None
         self.last_bot = {}
+        self.observed_names = {}
 
     async def on_load(self):
         self.store = StateFile(
@@ -99,6 +100,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if person.platform != platform or person.user_id not in user_ids:
                 continue
             values = person.model_dump()
+            if person.is_bot:
+                values["name"] = self.observed_names.get((platform, person.user_id)) or person.name
             values["master_persona_hint"] = self.config.master_persona_hint
             template = self.config.bot_template if person.is_bot else self.config.relation_template
             definitions = [tag for tag in self.config.tags if tag.tag in person.tags]
@@ -166,12 +169,12 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             + (f"近期好感度升温：{'；'.join(top)}" if top else "近期好感度升温：暂无明显变化（都在基准线上）")
         )
 
-    def weight(self, platform, user_ids, scope_kind="group"):
+    def weight(self, platform, user_ids, scope_kind="group", *, include_bots=False):
         people = {row.user_id: row for row in self.people() if row.platform == platform}
         values = []
         for uid in dict.fromkeys(user_ids):
             person = people.get(uid)
-            if person and person.is_bot:
+            if person and person.is_bot and not include_bots:
                 continue
             tags = [
                 tag
@@ -184,6 +187,9 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
                 else self.config.affinity.stranger_weight
             )
             relax = sum(tag.privacy_relax for tag in tags) / len(tags) if tags else 0
+            if person and person.is_bot:
+                values.append((min(1.0, base_weight), 0))
+                continue
             base = sum(tag.base_affinity for tag in tags) / len(tags) if tags else 0.5
             key = (platform, uid, scope_kind)
             offset = self.affinity.offset(key, self.config.affinity) if self.config.affinity.enabled else 0
@@ -267,6 +273,23 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             if rows != self.store.data.get("affinity", []):
                 self.store.data["affinity"] = rows
                 self.store.mark_dirty()
+
+    def resolve_bot_message(self, message):
+        chat = ChatIdentity.from_message(message)
+        known = bool((message or {}).get("is_bot")) or any(
+            p.platform == chat.platform and p.user_id == chat.user_id and p.is_bot for p in self.people()
+        )
+        nickname = ""
+        if message:
+            info = message.get("message_info") or {}
+            user = info.get("user_info") or {}
+            nickname = str(user.get("user_cardname") or user.get("user_nickname") or "").strip()
+        if known and nickname:
+            self.observed_names[(chat.platform, chat.user_id)] = nickname[:80]
+        weight = 0.5
+        if known:
+            weight = self.weight(chat.platform, [chat.user_id], chat.kind, include_bots=True)["weight"]
+        return {"is_bot": known, "reply_weight": weight, "display_name": nickname}
 
     async def restore_frequency(self, only=None):
         return await self.frequency.release(self.ctx, only)
@@ -420,12 +443,24 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         if self.config.enabled and await self.in_scope(message, **kwargs):
             self.recent.add(message or {})
             chat = ChatIdentity.from_message(message)
+            user = ((message or {}).get("message_info") or {}).get("user_info") or {}
+            nickname = str(user.get("user_cardname") or user.get("user_nickname") or "").strip()
+            if nickname:
+                self.observed_names[(chat.platform, chat.user_id)] = nickname[:80]
+                self.observed_names = dict(list(self.observed_names.items())[-1024:])
             text = str((message or {}).get("processed_plain_text") or "").strip()
-            if (message or {}).get("is_bot") or any(
-                (p.platform, p.user_id, p.is_bot) == (chat.platform, chat.user_id, True)
-                for p in self.people()
-            ):
-                return {"action": "continue"}
+            identity_policy = self.resolve_bot_message(message)
+            known_bot = identity_policy["is_bot"]
+            if known_bot:
+                updated = dict(message or {})
+                info = {**updated.get("message_info", {})}
+                info["additional_config"] = {
+                    **(info.get("additional_config") or {}),
+                    "circle_is_bot": True,
+                    "circle_reply_weight": identity_policy["reply_weight"],
+                }
+                updated["message_info"] = info
+                return {"action": "continue", "modified_kwargs": {**kwargs, "message": updated}}
             if chat.stream_id and chat.user_id:
                 self.frequency_routes[chat.stream_id] = chat
                 users = self.stream_users.setdefault(chat.stream_id, {})
@@ -458,6 +493,8 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
 
     @HookHandler("send_service.after_send")
     async def after_send(self, message=None, sent=False, **kwargs):
+        if (((message or {}).get("message_info") or {}).get("additional_config") or {}).get("service_output"):
+            return {"action": "continue"}
         if sent and message and (stream := identity(message)[3]):
             self.last_bot[stream] = time.monotonic()
             self.last_bot = dict(list(self.last_bot.items())[-self.config.scope.max_tracked_streams :])
