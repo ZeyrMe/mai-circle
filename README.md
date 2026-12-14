@@ -2,7 +2,7 @@
 
 自定义 QQ 群聊与私聊中的人物标识、熟人备注与动态好感度系统：支持一人多标签、其他 Bot 识别降权防互刷，以及多插件共用的群组集合与白名单管理。群聊/私聊分开统计好感与回复意愿，支持聊天指令与 WebUI 配置。
 
-![Version](https://img.shields.io/badge/version-0.4.0-brightgreen)
+![Version](https://img.shields.io/badge/version-0.4.1-brightgreen)
 ![MaiBot](https://img.shields.io/badge/MaiBot-1.4.8%2B-2f81f7)
 ![SDK](https://img.shields.io/badge/SDK-2.23.0-0e8a16)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)
@@ -11,7 +11,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | `0.4.0` |
+| 当前版本 | `0.4.1` |
 | 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
 | 额外依赖 | 无额外第三方依赖 |
 | 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-circle/issues) |
@@ -46,7 +46,7 @@
 - **管理员名单权限边界**：`admins` 仅在代码层校验 `/关系` 等管理命令权限，永远不会写入对话提示词；如果 `admins` 留空，聊天中的任何人都无法触发 `/关系` 管理命令。
 - **与记忆系统的分工**：本插件只负责人工标定称呼、其他 Bot 过滤和好感度倍率，不会替代或修改 MaiBot 原生记忆学习。
 - **与 `mai-day` 共存**：同时安装 `mai-day` 时，群聊频率调节会自动让位给 `mai-day` 统一计算，不会重复覆盖。
-- MaiBot 1.4.8 需应用套件的宿主联动补丁，才能在群聊触发时使用 Bot 倍率、连续响应上限和生活台专用面板接口。私聊照常记录独立好感度。
+- MaiBot 1.4.8 需应用套件的宿主联动补丁，才能在群聊触发时使用 Bot 倍率、连续响应上限和生活台专用面板接口。纯 Bot 群聊批次默认使用 0.5 倍率，有真人参与则为 1。私聊照常记录独立好感度，不写入群聊倍率。
 - 数据目录的 `relations.json` 在 `audit` 中保留最近 500 次变更，涵盖聊天命令与面板增删关系、重置好感度和设置群范围。日志保存时间、来源、操作、平台与目标。聊天命令另存实际管理员账号，面板和配置按钮只记录来源。日志不含备注、聊天正文或授权编号。
 
 <details>

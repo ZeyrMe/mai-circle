@@ -272,17 +272,20 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             else:
                 self.stream_users.pop(stream)
                 self.frequency_routes.pop(stream, None)
-        for stream in self.frequency.owned.keys() - self.frequency_routes.keys():
+        for stream in (
+            self.frequency.owned.keys() | self.frequency.errors.keys()
+        ) - self.frequency_routes.keys():
             await self.restore_frequency(stream)
-        for stream, chat in list(self.frequency_routes.items()):
-            revision = self.frequency.revision
+
+        async def coordinate(stream, chat):
+            revision = self.frequency.revision_for(stream)
             if not await self.target_in_scope(chat.platform, chat.group_id, chat.user_id, stream):
                 await self.restore_frequency(stream)
-                continue
+                return
             day = await peer_state(self.ctx, "zeyr.mai-day.get_state", stream_id=stream)
             if day is None or (day and day.get("frequency_owner", day.get("phase") != "disabled")):
                 await self.restore_frequency(stream)
-                continue
+                return
             insights = (
                 await peer_state(
                     self.ctx,
@@ -296,10 +299,14 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
             )
             if insights is None or insights.get("frequency_owner"):
                 await self.restore_frequency(stream)
-                continue
+                return
             desired = self.weight(chat.platform, self.stream_users.get(stream, {}), chat.kind)["weight"]
             if self.config.enabled and self.config.affinity.fallback_frequency_enabled:
                 await self.frequency.apply(self.ctx, stream, desired, revision=revision)
+
+        routes = list(self.frequency_routes.items())
+        for index in range(0, len(routes), 4):
+            await asyncio.gather(*(coordinate(stream, chat) for stream, chat in routes[index : index + 4]))
 
     async def frequency_loop(self):
         await asyncio.sleep(3)

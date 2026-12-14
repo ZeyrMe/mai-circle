@@ -1,3 +1,7 @@
+import asyncio
+import time
+from types import SimpleNamespace
+
 from conftest import module
 
 
@@ -37,8 +41,6 @@ async def test_disabled_does_not_claim_admin_or_inject():
 
 
 def test_disabling_affinity_suppresses_hints_from_old_state():
-    import time
-
     plugin = make(people=[{"user_id": "friend", "name": "朋友"}])
     plugin.config.affinity.show_dynamic_hint = True
     plugin.affinity.rows[("qq", "friend", "group")] = {"offset": 0.8, "at": time.time()}
@@ -78,7 +80,6 @@ async def test_runtime_relation_cannot_shadow_config_and_widget_shows_source(tmp
 
 
 async def test_relation_confirmation_authorizes_only_exact_service_output(tmp_path):
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     plugin = make(admins=[{"user_id": "admin"}])
@@ -155,7 +156,6 @@ async def test_service_reply_skips_relationship_context():
 
 
 async def test_relation_view_requires_admin_and_shows_only_current_platform():
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     plugin = make(
@@ -224,3 +224,29 @@ async def test_private_and_stale_routes_do_not_change_frequency():
     await plugin.on_config_update("plugin", {}, "1")
     await plugin.remember(group)
     assert not plugin.frequency_routes and not plugin.stream_users
+
+
+async def test_frequency_coordination_is_independent_and_clears_stale_errors():
+    plugin = make()
+    ready = asyncio.Event()
+    values = {"slow": 1.0, "fast": 1.0}
+
+    async def read(stream):
+        if stream == "slow":
+            await ready.wait()
+        return values[stream]
+
+    async def write(stream, value):
+        values[stream] = value
+        if stream == "fast":
+            ready.set()
+        return True
+
+    plugin._set_context(SimpleNamespace(frequency=SimpleNamespace(get_adjust=read, set_adjust=write)))
+    plugin.frequency.failed("expired", "unavailable")
+    for stream in values:
+        plugin.frequency_routes[stream] = module.ChatIdentity("qq", "u", "group", stream)
+        plugin.stream_users[stream] = {"u": time.time()}
+    await plugin.frequency_tick()
+    assert all(value == plugin.config.affinity.stranger_weight for value in values.values())
+    assert not plugin.frequency.errors
