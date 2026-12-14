@@ -53,3 +53,19 @@ async def test_marked_bot_uses_tag_multiplier_for_message_policy():
     )
     assert policy == {"is_bot": True, "reply_weight": 0.5, "display_name": "momo"}
     assert (await plugin.api_weight("qq", ["bot"]))["data"]["weight"] == 1
+
+
+def test_bot_baseline_does_not_use_stranger_or_human_tag_weight():
+    plugin = module.Plugin()
+    plugin.set_plugin_config(
+        {
+            "plugin": {"config_version": "0.1.0"},
+            "people": [{"user_id": "bot", "is_bot": True, "tags": ["老熟人"]}],
+        }
+    )
+    assert plugin.weight("qq", ["bot"], include_bots=True)["weight"] == 0.5
+    next(tag for tag in plugin.config.tags if tag.tag == "同行Bot").weight_multiplier = 0.65
+    assert plugin.weight("qq", ["bot"], include_bots=True)["weight"] == 0.65
+    plugin.config.tags = []
+    assert plugin.weight("qq", ["bot"], include_bots=True)["weight"] == 0.5
+    assert plugin.resolve_bot_message({"is_bot": True, "user_id": "unlisted"})["reply_weight"] == 0.5

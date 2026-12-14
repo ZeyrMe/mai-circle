@@ -94,6 +94,8 @@ async def test_relation_confirmation_authorizes_only_exact_service_output(tmp_pa
         stream_id="s",
     )
     assert response[0]
+    assert plugin.store.data["audit"][0]["actor"] == "admin"
+    assert plugin.store.data["audit"][0]["source"] == "command"
     assert [call.args[0] for call in api.call.await_args_list] == [
         "zeyr.mai-day.authorize_service_send",
         "zeyr.mai-day.revoke_service_send",
@@ -150,3 +152,75 @@ def test_tagged_bot_context_does_not_repeat_fallback_template():
 
 async def test_service_reply_skips_relationship_context():
     assert await make().replyer(request_type="plugin.replyer") == {"action": "continue"}
+
+
+async def test_relation_view_requires_admin_and_shows_only_current_platform():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    plugin = make(
+        admins=[{"user_id": "admin"}],
+        people=[
+            {"user_id": "bot", "is_bot": True, "name": "同行", "custom_note": "机密备注"},
+            {"platform": "other", "user_id": "bot", "name": "另一个平台"},
+        ],
+    )
+    send = AsyncMock(return_value=True)
+    plugin._set_context(
+        SimpleNamespace(
+            api=SimpleNamespace(get=AsyncMock(return_value=None)), send=SimpleNamespace(text=send)
+        )
+    )
+    user = {"platform": "qq", "message_info": {"user_info": {"user_id": "guest"}}}
+    admin = {"platform": "qq", "message_info": {"user_info": {"user_id": "admin"}}}
+    assert not (await plugin.relation_view(user, {"user": "bot"}, "s"))[0]
+    send.assert_not_awaited()
+    success, text, _ = await plugin.relation_view(admin, {"user": "bot"}, "s")
+    assert success and "同行" in text and "0.50" in text
+    assert "机密备注" not in text and "另一个平台" not in text
+    assert send.await_args.args == (text, "s")
+    assert "未登记" in (await plugin.relation_view(admin, {}, "s"))[1]
+
+
+async def test_index_refreshes_on_reconfiguration_and_audit_is_bounded(tmp_path):
+    plugin = make(people=[{"user_id": "u", "name": "旧称呼"}])
+    plugin.store = module.StateFile(tmp_path / "relations.json", {"schema_version": 1, "people": []})
+    assert "旧称呼" in plugin.context("qq", ["u"])
+    plugin.set_plugin_config(
+        {"plugin": {"config_version": "0.1.0"}, "people": [{"user_id": "u", "name": "新称呼"}]}
+    )
+    assert "新称呼" in plugin.context("qq", ["u"])
+    for index in range(520):
+        plugin.audit("reset_affinity", "qq", str(index))
+    await plugin.on_config_widget_action("reset_affinity")
+    audit = module.StateFile(plugin.store.path, {"schema_version": 1}).data["audit"]
+    assert len(audit) == 500 and audit[0]["target"] == "21" and audit[-1]["source"] == "widget"
+
+
+async def test_private_and_stale_routes_do_not_change_frequency():
+    plugin = make()
+    plugin._set_context(object())
+    message = {
+        "platform": "qq",
+        "message_id": "m",
+        "stream_id": "p",
+        "message_info": {"user_info": {"user_id": "u"}},
+        "processed_plain_text": "私聊测试消息",
+    }
+    await plugin.remember(message)
+    assert not plugin.frequency_routes and ("qq", "u", "private") in plugin.affinity.rows
+    plugin.frequency_routes["g"] = module.ChatIdentity("qq", "u", "group", "g")
+    plugin.stream_users["g"] = {"u": 1}
+    await plugin.frequency_tick()
+    assert not plugin.frequency_routes and not plugin.stream_users
+    group = {
+        **message,
+        "stream_id": "g",
+        "message_info": {**message["message_info"], "group_info": {"group_id": "group"}},
+    }
+    await plugin.remember(group)
+    assert "g" in plugin.stream_users
+    plugin.config.affinity.fallback_frequency_enabled = False
+    await plugin.on_config_update("plugin", {}, "1")
+    await plugin.remember(group)
+    assert not plugin.frequency_routes and not plugin.stream_users
