@@ -2,7 +2,7 @@
 
 自定义 QQ 群聊与私聊中的人物标识、熟人备注与动态好感度系统：支持一人多标签、其他 Bot 识别降权防互刷，以及多插件共用的群组集合与白名单管理。群聊/私聊分开统计好感与回复意愿，支持聊天指令与 WebUI 配置。
 
-![Version](https://img.shields.io/badge/version-0.4.1-brightgreen)
+![Version](https://img.shields.io/badge/version-0.4.2-brightgreen)
 ![MaiBot](https://img.shields.io/badge/MaiBot-1.4.8%2B-2f81f7)
 ![SDK](https://img.shields.io/badge/SDK-2.23.0-0e8a16)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)
@@ -11,7 +11,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | `0.4.1` |
+| 当前版本 | `0.4.2` |
 | 兼容范围 | MaiBot `1.4.8+` / SDK `2.23.0` |
 | 额外依赖 | 无额外第三方依赖 |
 | 问题反馈 | [GitHub Issues](https://github.com/ZeyrMe/mai-circle/issues) |
@@ -103,7 +103,7 @@ user_id = "987654"
 | 管理命令 | `/关系 + <QQ号> <标签1,标签2>` | 添加或更新指定用户的人物标签 |
 | 管理命令 | `/关系 bot <QQ号> <主人称呼> <角色>` | 快捷标记其他 Bot 及其归属 |
 | 管理命令 | `/关系` 或 `/关系 列表` | 列出当前已登记的关系条目 |
-| 管理命令 | `/关系 查看 [QQ号]` | 查看同平台账号的标签、来源、Bot 标记及当前聊天类型下的倍率，省略账号时查看自己 |
+| 管理命令 | `/关系 查看 [QQ号]` | 查看同平台账号的标签、来源和 Bot 标记，群聊中另显示回复倍率，省略账号时查看自己 |
 | 管理命令 | `/关系 - <QQ号>` | 删除由聊天命令添加的记录（配置文件中的条目请在 WebUI 中修改） |
 | 对话工具 | `query_circle_relation(user)` | 按称呼或账号查询未在最近上下文出现的联系人信息 |
 | WebUI 控件 | `运行状态与生效范围` / `重置好感度` | 查看熟人、Bot 数量与近期好感度变化，或重置好感度进度 |

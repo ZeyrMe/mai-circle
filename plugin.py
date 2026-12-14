@@ -466,12 +466,13 @@ class Plugin(EcosystemMixin, MaiBotPlugin):
         else:
             person, source = entry
             tags = ",".join(person.tags) or person.relation_tag or "无标签"
-            kind = "group" if group_id else "private"
-            weight = self.weight(platform, [user_id], kind, include_bots=True)["weight"]
+            frequency = "私聊不调整群聊回复倍率"
+            if group_id:
+                weight = self.weight(platform, [user_id], "group", include_bots=True)["weight"]
+                frequency = f"群聊回复倍率 ×{weight:.2f}"
             text = (
                 f"{person.name or user_id}（{user_id}） · {'Bot' if person.is_bot else '好友'} · {tags}\n"
-                f"来源：{'配置' if source == 'config' else '运行记录'} · "
-                f"{'群聊' if group_id else '私聊'}回复倍率 ×{weight:.2f}"
+                f"来源：{'配置' if source == 'config' else '运行记录'} · {frequency}"
             )
         await service_send(self.ctx, text, stream_id)
         return True, text, 2

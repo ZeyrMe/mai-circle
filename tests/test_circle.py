@@ -176,10 +176,14 @@ async def test_relation_view_requires_admin_and_shows_only_current_platform():
     assert not (await plugin.relation_view(user, {"user": "bot"}, "s"))[0]
     send.assert_not_awaited()
     success, text, _ = await plugin.relation_view(admin, {"user": "bot"}, "s")
-    assert success and "同行" in text and "0.50" in text
+    assert success and "同行" in text and "私聊不调整" in text and "×" not in text
     assert "机密备注" not in text and "另一个平台" not in text
     assert send.await_args.args == (text, "s")
     assert "未登记" in (await plugin.relation_view(admin, {}, "s"))[1]
+    admin["message_info"]["group_info"] = {"group_id": "room"}
+    success, text, _ = await plugin.relation_view(admin, {"user": "bot"}, "group-stream")
+    assert success and "群聊回复倍率 ×0.50" in text
+    assert send.await_args.args == (text, "group-stream")
 
 
 async def test_index_refreshes_on_reconfiguration_and_audit_is_bounded(tmp_path):
